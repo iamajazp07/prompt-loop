@@ -1,0 +1,21 @@
+# dependencies
+node_modules/
+
+# per-run build output — each run creates its own workspace here
+workspaces/
+
+# local editor/tool settings
+.claude/
+.vscode/
+.idea/
+
+# environment
+.env
+.env.local
+
+# os
+.DS_Store
+
+# logs
+*.log
+npm-debug.log*

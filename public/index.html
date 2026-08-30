@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Prompt Loop — Planner + Worker</title>
+<style>
+  :root {
+    --bg: #0f1117; --panel: #181b24; --panel2: #1f2330;
+    --text: #e6e8ee; --muted: #8b91a5; --border: #2a2f3f;
+    --planner: #7c6ff0; --worker: #2fa87c; --error: #e05b5b; --accent: #f0a83c;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: -apple-system, "Segoe UI", Roboto, sans-serif; min-height: 100vh; }
+  .wrap { max-width: 880px; margin: 0 auto; padding: 24px 16px 80px; }
+  h1 { font-size: 22px; margin-bottom: 4px; }
+  .sub { color: var(--muted); font-size: 14px; margin-bottom: 20px; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 16px; margin-bottom: 16px; }
+  label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 6px; }
+  textarea { width: 100%; min-height: 90px; background: var(--panel2); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 10px; font-size: 15px; resize: vertical; font-family: inherit; }
+  select { background: var(--panel2); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 14px; width: 100%; }
+  .row { display: flex; gap: 12px; margin-top: 12px; flex-wrap: wrap; }
+  .row > div { flex: 1; min-width: 200px; }
+  button { border: none; border-radius: 8px; padding: 10px 22px; font-size: 15px; font-weight: 600; cursor: pointer; }
+  #startBtn { background: var(--planner); color: white; }
+  #startBtn:disabled { opacity: 0.5; cursor: not-allowed; }
+  #stopBtn { background: var(--error); color: white; display: none; }
+  .btns { margin-top: 14px; display: flex; gap: 10px; align-items: center; }
+  #statusLine { color: var(--muted); font-size: 13px; }
+  .spinner { display: inline-block; width: 13px; height: 13px; border: 2px solid var(--muted); border-top-color: transparent; border-radius: 50%; animation: spin 0.8s linear infinite; vertical-align: -2px; margin-right: 6px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  #feed { display: flex; flex-direction: column; gap: 10px; }
+  .msg { border-radius: 10px; padding: 12px 14px; border: 1px solid var(--border); font-size: 14px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
+  .msg .who { font-size: 12px; font-weight: 700; letter-spacing: 0.4px; margin-bottom: 6px; display: flex; align-items: center; gap: 6px; }
+  .msg.planner { background: #1c1930; border-color: #3a3363; }
+  .msg.planner .who { color: var(--planner); }
+  .msg.worker { background: #14211c; border-color: #29453a; }
+  .msg.worker .who { color: var(--worker); }
+  .msg.tool { background: var(--panel2); color: var(--muted); font-size: 13px; padding: 7px 14px; }
+  .msg.step { background: transparent; border: none; color: var(--accent); font-weight: 700; font-size: 13px; letter-spacing: 0.6px; text-transform: uppercase; padding: 6px 0 0; }
+  .msg.error { background: #2b1717; border-color: #5c2b2b; color: #f0b3b3; }
+  .msg.done { background: #14261b; border-color: #2f5c3f; }
+  .msg.done .who { color: #5fd08f; }
+  code { background: rgba(255,255,255,0.08); padding: 1px 5px; border-radius: 4px; font-size: 13px; }
+  .msg.ask { background: #241d10; border-color: #6b5423; }
+  .msg.ask .who { color: var(--accent); }
+  .msg.ask .q { margin-top: 10px; }
+  .msg.ask .q label { color: var(--text); font-size: 14px; margin-bottom: 4px; }
+  .msg.ask input[type="text"] { width: 100%; background: var(--panel2); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 14px; font-family: inherit; }
+  .msg.ask button { background: var(--accent); color: #1a1204; margin-top: 12px; }
+  .msg.ask.answered { opacity: 0.65; }
+  .resume { background: #241d10; border: 1px solid #6b5423; border-radius: 12px; padding: 12px 16px; margin-bottom: 12px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .resume .info { flex: 1; min-width: 220px; font-size: 14px; }
+  .resume .info b { color: var(--accent); }
+  .resume .info .g { color: var(--muted); font-size: 13px; margin-top: 2px; }
+  .resume button { background: var(--accent); color: #1a1204; padding: 8px 16px; font-size: 14px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>🔁 Prompt Loop</h1>
+  <div class="sub">A planner model writes prompts and reviews the work. A worker model actually does the work (files, code, commands) — looping until your goal is complete.</div>
+
+  <div class="card">
+    <label for="goal">Your goal</label>
+    <textarea id="goal" placeholder="Example: Clone the look of https://example.com as a static website — same layout, colors and sections — and save it in the workspace folder."></textarea>
+    <div class="row">
+      <div>
+        <label for="planner">🧠 Planner model (thinks, delegates, reviews)</label>
+        <select id="planner">
+          <option value="claude-fable-5" selected>Fable 5 (smartest)</option>
+          <option value="claude-opus-4-8">Opus 4.8</option>
+          <option value="claude-sonnet-5">Sonnet 5</option>
+        </select>
+      </div>
+      <div>
+        <label for="worker">🔨 Worker model (does the actual work)</label>
+        <select id="worker">
+          <option value="smart">🤖 Smart mode — planner picks per step (saves tokens)</option>
+          <option value="claude-fable-5">Fable 5 (most capable)</option>
+          <option value="claude-opus-4-8" selected>Opus 4.8</option>
+          <option value="claude-sonnet-5">Sonnet 5</option>
+          <option value="claude-haiku-4-5">Haiku 4.5 (fastest/cheapest)</option>
+        </select>
+      </div>
+      <div>
+        <label for="maxSteps">Max steps (safety limit)</label>
+        <select id="maxSteps">
+          <option value="5">5</option>
+          <option value="10" selected>10</option>
+          <option value="20">20</option>
+        </select>
+      </div>
+    </div>
+    <div class="btns">
+      <button id="startBtn">▶ Start</button>
+      <button id="stopBtn">■ Stop</button>
+      <span id="statusLine"></span>
+    </div>
+  </div>
+
+  <div id="resumeBox"></div>
+
+  <div id="feed"></div>
+</div>
+
+<script>
+const feed = document.getElementById('feed');
+const startBtn = document.getElementById('startBtn');
+const stopBtn = document.getElementById('stopBtn');
+const statusLine = document.getElementById('statusLine');
+let controller = null;
+
+const PLANNER_OPTS = [['claude-fable-5', 'Fable 5'], ['claude-opus-4-8', 'Opus 4.8'], ['claude-sonnet-5', 'Sonnet 5']];
+const WORKER_OPTS = [['smart', '🤖 Smart mode'], ['claude-fable-5', 'Fable 5'], ['claude-opus-4-8', 'Opus 4.8'], ['claude-sonnet-5', 'Sonnet 5'], ['claude-haiku-4-5', 'Haiku 4.5']];
+
+function buildModelSelect(opts, selected) {
+  const sel = document.createElement('select');
+  sel.style.marginTop = '4px';
+  opts.forEach(([val, name]) => {
+    const o = document.createElement('option');
+    o.value = val;
+    o.textContent = name;
+    if (val === selected) o.selected = true;
+    sel.appendChild(o);
+  });
+  return sel;
+}
+
+function add(cls, who, text) {
+  const div = document.createElement('div');
+  div.className = 'msg ' + cls;
+  if (who) {
+    const w = document.createElement('div');
+    w.className = 'who';
+    w.textContent = who;
+    div.appendChild(w);
+  }
+  const body = document.createElement('div');
+  body.textContent = text;
+  div.appendChild(body);
+  feed.appendChild(div);
+  window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' });
+  return div;
+}
+
+function setRunning(on) {
+  startBtn.disabled = on;
+  stopBtn.style.display = on ? 'inline-block' : 'none';
+  statusLine.innerHTML = on ? '<span class="spinner"></span>Running…' : '';
+}
+
+function showQuestions(ev) {
+  const div = document.createElement('div');
+  div.className = 'msg ask';
+  const w = document.createElement('div');
+  w.className = 'who';
+  w.textContent = '🧠 PLANNER NEEDS YOUR INPUT — answer to continue';
+  div.appendChild(w);
+  const inputs = [];
+  ev.questions.forEach((q) => {
+    const wrap = document.createElement('div');
+    wrap.className = 'q';
+    const label = document.createElement('label');
+    label.textContent = q;
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.placeholder = 'Type your answer…';
+    wrap.appendChild(label);
+    wrap.appendChild(input);
+    div.appendChild(wrap);
+    inputs.push(input);
+  });
+  const btn = document.createElement('button');
+  btn.textContent = 'Send answers ▶';
+  btn.onclick = async () => {
+    btn.disabled = true;
+    inputs.forEach(i => (i.disabled = true));
+    div.classList.add('answered');
+    try {
+      await fetch('/api/answer', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ runId: ev.runId, answers: inputs.map(i => i.value.trim()) }),
+      });
+    } catch (e) {
+      add('error', null, '❌ Could not send answers: ' + e.message);
+    }
+  };
+  div.appendChild(btn);
+  feed.appendChild(div);
+  window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' });
+  inputs[0]?.focus();
+}
+
+function showSwitch(ev) {
+  const div = document.createElement('div');
+  div.className = 'msg ask';
+  const w = document.createElement('div');
+  w.className = 'who';
+  w.textContent = '🔀 ' + (ev.role === 'planner' ? 'PLANNER' : 'WORKER') + ' MODEL LIMIT REACHED — pick a model to continue';
+  div.appendChild(w);
+
+  const info = document.createElement('div');
+  info.className = 'q';
+  info.textContent = ev.failedName + ' hit its usage limit (' + (ev.error || 'limit reached') +
+    '). Your progress is saved — choose another model to continue from exactly where it stopped, or keep waiting to retry the same model.';
+  div.appendChild(info);
+
+  const wrap = document.createElement('div');
+  wrap.className = 'q';
+  const label = document.createElement('label');
+  label.textContent = 'Continue with model:';
+  const sel = document.createElement('select');
+  (ev.options || []).forEach(o => {
+    const opt = document.createElement('option');
+    opt.value = o.id;
+    opt.textContent = o.name;
+    sel.appendChild(opt);
+  });
+  wrap.appendChild(label);
+  wrap.appendChild(sel);
+  div.appendChild(wrap);
+
+  const post = async (model) => {
+    btn.disabled = true; waitBtn.disabled = true; sel.disabled = true;
+    div.classList.add('answered');
+    try {
+      await fetch('/api/switch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ runId: ev.runId, model }),
+      });
+    } catch (e) {
+      add('error', null, '❌ Could not switch model: ' + e.message);
+    }
+  };
+
+  const btn = document.createElement('button');
+  btn.textContent = 'Continue with this model ▶';
+  btn.onclick = () => post(sel.value);
+  div.appendChild(btn);
+
+  const waitBtn = document.createElement('button');
+  waitBtn.textContent = 'Keep waiting & retry';
+  waitBtn.style.background = 'transparent';
+  waitBtn.style.border = '1px solid var(--border)';
+  waitBtn.style.color = 'var(--muted)';
+  waitBtn.style.marginLeft = '8px';
+  waitBtn.onclick = () => post(null);
+  div.appendChild(waitBtn);
+
+  feed.appendChild(div);
+  window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' });
+}
+
+function handleEvent(ev) {
+  switch (ev.type) {
+    case 'status':      statusLine.innerHTML = '<span class="spinner"></span>' + ev.text; break;
+    case 'ask':         showQuestions(ev); break;
+    case 'switch':      showSwitch(ev); break;
+    case 'step':        add('step', null, ev.text); break;
+    case 'planner':     add('planner', '🧠 PLANNER — ' + ev.phase, ev.text); break;
+    case 'worker':      add('worker', '🔨 WORKER', ev.text); break;
+    case 'tool':        add('tool', null, '⚙️ ' + ev.text); break;
+    case 'done':        add('done', '✅ GOAL COMPLETE', ev.text); break;
+    case 'stopped':     add('error', null, '⏹ Stopped: ' + ev.text); break;
+    case 'error':       add('error', null, '❌ Error: ' + ev.text); break;
+  }
+}
+
+async function runStream(body) {
+  feed.innerHTML = '';
+  document.getElementById('resumeBox').innerHTML = '';
+  setRunning(true);
+  controller = new AbortController();
+  try {
+    const res = await fetch('/api/run', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = '';
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      const lines = buf.split('\n');
+      buf = lines.pop();
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        try { handleEvent(JSON.parse(line)); } catch {}
+      }
+    }
+  } catch (e) {
+    if (e.name !== 'AbortError') add('error', null, '❌ ' + e.message);
+  } finally {
+    setRunning(false);
+    controller = null;
+    loadUnfinished(); // show a Resume card if this run stopped early
+  }
+}
+
+startBtn.onclick = () => {
+  const goal = document.getElementById('goal').value.trim();
+  if (!goal) { alert('Please type a goal first.'); return; }
+  runStream({
+    goal,
+    planner: document.getElementById('planner').value,
+    worker: document.getElementById('worker').value,
+    maxSteps: parseInt(document.getElementById('maxSteps').value, 10),
+  });
+};
+
+stopBtn.onclick = () => { if (controller) controller.abort(); };
+
+// Show unfinished runs (limit hit, server restarted, tab closed…) with a Resume button.
+async function loadUnfinished() {
+  const box = document.getElementById('resumeBox');
+  box.innerHTML = '';
+  let list = [];
+  try { list = await (await fetch('/api/runs')).json(); } catch { return; }
+  for (const r of list.slice(0, 3)) {
+    const div = document.createElement('div');
+    div.className = 'resume';
+    const info = document.createElement('div');
+    info.className = 'info';
+    const when = r.updated ? new Date(r.updated).toLocaleString() : '';
+    info.innerHTML = '<b>⏸ Unfinished run</b> — stopped at step ' + r.step + (when ? ' · ' + when : '');
+    const g = document.createElement('div');
+    g.className = 'g';
+    g.textContent = r.goal.length > 120 ? r.goal.slice(0, 120) + '…' : r.goal;
+    info.appendChild(g);
+
+    // Let the user change models before continuing from where it stopped.
+    const controls = document.createElement('div');
+    controls.className = 'row';
+    controls.style.marginTop = '10px';
+    const pWrap = document.createElement('div');
+    const pLabel = document.createElement('label');
+    pLabel.textContent = '🧠 Planner model';
+    const pSel = buildModelSelect(PLANNER_OPTS, r.planner);
+    pWrap.appendChild(pLabel);
+    pWrap.appendChild(pSel);
+    const wWrap = document.createElement('div');
+    const wLabel = document.createElement('label');
+    wLabel.textContent = '🔨 Worker model';
+    const wSel = buildModelSelect(WORKER_OPTS, r.worker);
+    wWrap.appendChild(wLabel);
+    wWrap.appendChild(wSel);
+    controls.appendChild(pWrap);
+    controls.appendChild(wWrap);
+    info.appendChild(controls);
+
+    const btn = document.createElement('button');
+    btn.textContent = '▶ Resume';
+    btn.onclick = () => runStream({ resumeDir: r.dir, planner: pSel.value, worker: wSel.value });
+    div.appendChild(info);
+    div.appendChild(btn);
+    box.appendChild(div);
+  }
+}
+loadUnfinished();
+</script>
+</body>
+</html>
